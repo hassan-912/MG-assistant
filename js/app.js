@@ -20,6 +20,7 @@
   let sevFilter = { critical: true, major: true, minor: true, info: true };
   let lastReport = null;
   let lastCase = null;
+  let aiReview = null; // { findings, summary, status, error, loading }
   const blobs = {}; // id → File (for retries; not persisted)
   const openRows = new Set();
 
@@ -173,6 +174,36 @@
     renderReport();
   }
 
+  /* ---------------- AI deep review (Gemini Red) ---------------- */
+  async function runAiReview() {
+    if (!lastCase || !lastReport) return toast('Run the basic review first.');
+    const done = state.files.filter((f) => f.status === 'done' && f.data);
+    const coverFile = done.find((f) => f.data.docType === 'cover_letter');
+    const planFile = done.find((f) => f.data.docType === 'itinerary');
+    if (!coverFile && !planFile) return toast('No cover letter or travel plan found in the uploaded documents.');
+    aiReview = { loading: true, findings: [], summary: '', status: '', error: '' };
+    tab = 'ai';
+    renderReport();
+    const caseData = {
+      applicant: lastCase.applicant, trip: lastCase.trip, passport: { number: lastCase.passport.number, expiryDate: lastCase.passport.expiryDate },
+      flights: lastCase.flights, stays: lastCase.stays, insurance: lastCase.insurance,
+      employment: { status: lastCase.employment.status, employer: lastCase.employment.employer, monthlySalary: lastCase.employment.monthlySalary, salaryCurrency: lastCase.employment.salaryCurrency },
+      finances: { currency: lastCase.finances.currency, statements: lastCase.finances.statements.map((s) => ({ bank: s.bank, closing: s.closing, from: s.from, to: s.to })) },
+    };
+    try {
+      const r = await fetch('api/gemini-review', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coverLetter: coverFile ? coverFile.data.sourceText : '', travelPlan: planFile ? planFile.data.sourceText : '', caseData }),
+      });
+      const data = await r.json();
+      if (!r.ok) { aiReview = { loading: false, findings: [], summary: '', status: 'error', error: data.error || 'Request failed.' }; }
+      else { aiReview = { loading: false, findings: data.findings || [], summary: data.summary || '', status: data.status || 'complete', error: '' }; }
+    } catch (e) {
+      aiReview = { loading: false, findings: [], summary: '', status: 'error', error: e.message || 'Network error.' };
+    }
+    renderReport();
+  }
+
   /* ---------------- rendering: top bar & banner ---------------- */
   function renderTop() {
     const prog = $('#program');
@@ -313,7 +344,7 @@
     html += metric('Required documents', docsOk + ' / ' + docsReq.length, docsOk === docsReq.length ? 'complete' : docsReq.length - docsOk + ' missing');
     html += '</div></div>';
 
-    const tabs = [['findings', 'Findings'], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
+    const tabs = [['findings', 'Findings'], ['ai', 'Gemini Red'], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
     html += '<div class="' + cardCls + '" style="animation-delay:80ms"><div class="tabs-wrap"><div class="tabs" role="tablist"><span class="seg-thumb" aria-hidden="true"></span>' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '" class="' + (tab === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div></div>';
 
     const pane = (k, inner) => '<div class="tab-pane" data-pane="' + k + '"' + (tab === k ? '' : ' hidden') + '>' + inner + '</div>';
@@ -347,6 +378,32 @@
       mh += '</tbody></table>';
     });
     html += pane('matrix', mh);
+    // AI deep review pane
+    let ah = '';
+    if (!aiReview) {
+      ah = '<div class="ai-intro"><p>Run an AI-powered adversarial review of the cover letter and travel plan. Gemini Red examines credibility, logical consistency, financial plausibility, and unsupported claims — like a critical embassy officer.</p>' +
+        '<button class="btn btn-blue" id="btnAiReview">Run Gemini Red review</button></div>';
+    } else if (aiReview.loading) {
+      ah = '<div class="ai-intro"><p class="busy">Gemini is reviewing the documents… this may take 10-20 seconds.</p></div>';
+    } else if (aiReview.error) {
+      ah = '<div class="ai-intro"><p class="err">' + esc(aiReview.error) + '</p><button class="btn btn-blue" id="btnAiReview">Retry</button></div>';
+    } else {
+      if (aiReview.summary) ah += '<p class="ai-summary"><b>Assessment:</b> ' + esc(aiReview.summary) + '</p>';
+      if (!aiReview.findings.length) ah += '<p class="perf">No significant issues found by the AI reviewer.</p>';
+      else {
+        aiReview.findings.forEach((f) => {
+          const sev = f.severity || 'minor';
+          ah += '<article class="finding2 ' + sev + ' anim-in"><div class="f-head"><h4>' + esc(f.title) + '</h4><span class="cat-tag">' + esc(f.section === 'cover_letter' ? 'Cover letter' : f.section === 'travel_plan' ? 'Travel plan' : f.section || '') + '</span></div>';
+          if (f.detail) ah += '<p class="f-what">' + esc(f.detail) + '</p>';
+          if (f.quote) ah += '<p class="f-what" style="border-left:3px solid var(--border);padding-left:12px;opacity:.8">"' + esc(f.quote) + '"</p>';
+          if (f.action) ah += '<p class="f-fix"><b>What to do:</b> ' + esc(f.action) + '</p>';
+          ah += '</article>';
+        });
+      }
+      ah += '<button class="btn btn-gray" id="btnAiReview" style="margin-top:12px">Run again</button>';
+      if (aiReview.status === 'incomplete') ah += '<p class="sub">Review may be incomplete — some documents could not be fully analysed.</p>';
+    }
+    html += pane('ai', ah);
     // checklist & order
     let dh = '<p class="perf">Stack the physical file in this order and use these names for digital uploads.</p><table><thead><tr><th>#</th><th>Document</th><th>In file</th><th>File name</th></tr></thead><tbody>';
     rep.organize.forEach((o) => {
@@ -476,6 +533,7 @@
       scheduleReview();
     });
     $('#report').addEventListener('click', (e) => {
+      if (e.target.id === 'btnAiReview') return runAiReview();
       const chip = e.target.closest('[data-sev]');
       if (chip) {
         sevFilter[chip.getAttribute('data-sev')] = !sevFilter[chip.getAttribute('data-sev')];
@@ -510,6 +568,7 @@
       queue.length = 0;
       lastReport = null;
       lastCase = null;
+      aiReview = null;
       save();
       renderTop();
       renderFiles();

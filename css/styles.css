@@ -338,6 +338,13 @@ td.st-ok { color: var(--ok-ink); } td.st-bad { color: var(--crit-ink); font-weig
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0ms !important; transition-duration: 0.01ms !important; }
 }
 
+/* ---------- AI review ---------- */
+.ai-intro { text-align: center; padding: 24px 16px; }
+.ai-intro p { margin: 0 0 16px; max-width: 500px; margin-inline: auto; }
+.ai-intro .busy { opacity: .7; }
+.ai-intro .err { color: var(--bad, #c62828); }
+.ai-summary { padding: 12px 16px; border-radius: 8px; background: var(--surface, #f5f5f5); margin-bottom: 16px; }
+
 /* ---------- print ---------- */
 @media print {
   body { background: #fff; color: #000; }

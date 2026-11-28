@@ -1023,6 +1023,7 @@
     if (read.ocrPages && read.confidence < 45 && text.replace(/\s/g, '').length < 300 && !(type === 'passport' && d.passport.number)) d.issues.push({ severity: 'minor', text: 'Poor scan quality — little text could be read. Re-scan at 300 dpi.' });
     const words = text.replace(/\s+/g, ' ').trim();
     d.summary = (read.ocrPages ? 'Read with OCR (' + read.ocrPages + ' page' + (read.ocrPages > 1 ? 's' : '') + ', ' + Math.round(read.confidence) + '% confidence). ' : 'Read from the PDF text. ') + words.slice(0, 160) + (words.length > 160 ? '…' : '');
+    if (type === 'cover_letter' || type === 'itinerary') d.sourceText = words.slice(0, 12000);
     return d;
   }
 
