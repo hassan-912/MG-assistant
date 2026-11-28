@@ -261,6 +261,11 @@
     if (score.flight && /\(\s*[A-Z]{3}\s*\)|\b[A-Z]{2}\s?\d{3,4}\b/.test(head)) score.flight += 3;
     if (score.itinerary && score.flight && !/\bday\s*\d/i.test(head)) score.itinerary -= 2;
     if ((head.match(/^\s*\d{1,2}\s+[A-Za-z]+\s+\d{4}\s*[–-]/gm) || []).length >= 3) score.itinerary = (score.itinerary || 0) + 6;
+    // A motivation/cover letter addressed to an embassy is not a bank statement, even if
+    // the filename says "bank". Personal narrative + embassy address beats transaction rows.
+    if (score.cover_letter && score.bank_statement && /dear.*(officer|sir|madam)|embassy|consulate/i.test(head) && !/opening balance|closing balance|account statement/i.test(head)) {
+      score.cover_letter += 8;
+    }
     const best = Object.keys(score).sort((a, b) => score[b] - score[a])[0];
     if (!best) return text.replace(/\s/g, '').length < 40 && /\.(jpe?g|png)$/i.test(fileName) ? 'photo' : 'other';
     return best;

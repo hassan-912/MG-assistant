@@ -771,7 +771,7 @@
     if (fh && fh.held) {
       const ex = U.day(fh.expires);
       if (ex !== null && ex < x.T) x.ev(x.add('major', 'dates', 'Flight reservation has expired', 'It was a booking on hold until ' + U.fmt(ex) + ' (unpaid holds are cancelled automatically). The officer may check the booking reference.', 'Make a fresh reservation a few days before the appointment, or buy a refundable ticket.'), fh.file, { text: 'ON HOLD' }, 'Booking on hold');
-      else x.add('info', 'dates', 'Flight is a reservation on hold', fh.expires ? 'Valid until ' + U.fmt(U.day(fh.expires)) + '.' : '', 'Renew it if it lapses before the appointment.');
+      else x.ok('dates', 'Flight is a reservation on hold (accepted by embassy)');
     }
     // 7. one phone number across the file
     const phones = [...new Set((x.ap.phones || []).map((p) => p.value))];
