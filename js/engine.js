@@ -216,7 +216,7 @@
     (x.c.docFiles || []).forEach((f) => {
       if (!f || f.role !== 'applicant') return;
       if (f.name && ['flight', 'accommodation', 'insurance', 'bank_statement', 'sponsor_bank'].indexOf(f.type) === -1) {
-        nameCheck(x, f.file, f.name, undefined, f.file, f.type === 'cover_letter' || f.type === 'itinerary');
+        nameCheck(x, f.file, f.name, undefined, f.file, f.type === 'cover_letter' || f.type === 'itinerary' || f.type === 'formal_obligation');
         checkedN++;
       }
       if (f.passportNo && ppn && f.type !== 'passport') {
@@ -461,7 +461,9 @@
       const dep = U.num(s.largestDeposit);
       // holder
       let who = 'applicant';
-      if (s.holder) {
+      const vo = fin.formalObligation;
+      if (s.hostDoc) who = 'sponsor';
+      else if (s.holder) {
         const r = U.compareNames(x.name, s.holder);
         const rs0 = sponsorName ? U.compareNames(sponsorName, s.holder) : { status: 'mismatch' };
         if (rs0.status === 'match' && r.status !== 'match') {
@@ -484,43 +486,62 @@
         if (who === 'sponsor') spons += close;
         else own += close;
       }
+      // with a certified formal obligation the host's statement is supporting evidence only: its age and length matter less
+      const optional = who === 'sponsor' && !!vo;
+      const sevAge = optional ? 'minor' : 'major';
+      const optNote = optional ? ' The formal obligation already proves the host can pay, so this statement is optional.' : '';
       if (from !== null && to !== null) {
         x.tl(lbl, from, to, 'bank');
         const len = to - from;
         const need = x.P === 'schengen' ? 85 : 85;
-        if (len < need) x.add('major', 'fin', lbl + ' covers only ' + U.plural(len, 'day'), 'Consulates expect at least the last 3 months (many Schengen consulates in Egypt ask for 6).', 'Request a statement covering at least 3–6 months.');
-        if (x.T - to > 31) x.ev(x.add('major', 'fin', lbl + ' is stale', 'Ends ' + U.fmt(to) + ', ' + (x.T - to) + ' days before submission.', 'Get a statement running up to the last few days before submission.'), s.file, { date: s.to }, 'Statement end date');
+        if (len < need) x.add(sevAge, 'fin', lbl + ' covers only ' + U.plural(len, 'day'), 'Consulates expect at least the last 3 months (many Schengen consulates in Egypt ask for 6).' + optNote, 'Request a statement covering at least 3–6 months.');
+        if (x.T - to > 31) x.ev(x.add(sevAge, 'fin', lbl + ' is stale', 'Ends ' + U.fmt(to) + ', ' + (x.T - to) + ' days before submission.' + optNote, 'Get a statement running up to the last few days before submission.'), s.file, { date: s.to }, 'Statement end date');
       }
-      if (issued !== null && x.T - issued > 31) x.add('major', 'fin', lbl + ' was issued more than a month ago', 'Issued ' + U.fmt(issued) + '.', 'Request a newly stamped statement.');
+      if (issued !== null && issued !== to && x.T - issued > 31) x.add(sevAge, 'fin', lbl + ' was issued more than a month ago', 'Issued ' + U.fmt(issued) + '.' + optNote, 'Request a newly stamped statement.');
+      // month-end balances: an account that is empty or overdrawn at the end of most months does not show spare money
+      const ends = (s.monthEnds || []).map(U.num).filter((v) => v !== null);
+      if (ends.length >= 2) {
+        const low = Math.min.apply(null, ends);
+        const neg = ends.filter((v) => v < 0).length;
+        const thin = ends.filter((v) => x.toEUR(v) !== null && x.toEUR(v) < 500).length;
+        if (neg || thin >= Math.ceil(ends.length / 2)) {
+          x.ev(x.add(optional ? 'minor' : 'major', 'fin', lbl + (who === 'sponsor' ? ' (host)' : '') + ': little money left at month-end',
+            'Month-end balances: ' + ends.map((v) => U.money(v, x.cur)).join(', ') + (neg ? ' — overdrawn at ' + U.plural(neg, 'month-end') : '') + '. Income is spent each month; the officer sees no savings.' + optNote,
+            optional ? 'Leave this statement out, or add a recent one showing a healthier balance.' : 'Show savings, a deposit certificate or a sponsor with a stronger account.'), s.file, { amount: low }, 'Lowest month-end');
+        }
+      }
       if (issued !== null && issued > x.T) x.add('critical', 'fin', lbl + ' issue date is in the future', U.fmt(issued), 'Correct the issue date.');
       // funds parking
       if (dep !== null && dep > 0) {
         const depDay = U.day(s.largestDepositDate);
         const recent = depDay === null || to === null || to - depDay <= 60;
         const big = (inc !== null && dep > 2 * Math.max(inc, 1)) || (close !== null && dep > 0.4 * close);
-        if (big && recent && !s.depositExplained) {
-          x.ev(x.add('major', 'fin', lbl + ': large unexplained deposit',
-            U.money(dep, x.cur) + (depDay !== null ? ' on ' + U.fmt(depDay) : '') + (inc ? ' (monthly income ' + U.money(inc, x.cur) + ')' : '') + '. Sudden lump sums before applying read as "borrowed funds" and are a top refusal reason.',
+        const salaryInc = U.num(s.salaryCredit) || inc;
+        if ((big || (s.depositCash && salaryInc && dep > salaryInc)) && recent && !s.depositExplained) {
+          x.ev(x.add(optional ? 'minor' : 'major', 'fin', lbl + ': large unexplained ' + (s.depositCash ? 'cash deposit' : 'deposit'),
+            U.money(dep, x.cur) + (depDay !== null ? ' on ' + U.fmt(depDay) : '') + (salaryInc ? ' (monthly salary ' + U.money(salaryInc, x.cur) + ')' : '') + '. Sudden lump sums before applying read as "borrowed funds" and are a top refusal reason.' + optNote,
             'Document the source (sale contract, certificate maturity, bonus letter, gift deed), or remove reliance on it.'), s.file, { amount: s.largestDepositRaw !== undefined ? s.largestDepositRaw : dep }, 'The deposit');
         } else if (big && s.depositExplained) x.add('info', 'fin', lbl + ': large deposit is documented', U.money(dep, x.cur), 'Keep the supporting proof next to the statement.');
       }
       if (open !== null && close !== null && open > 0 && close / open >= 3 && !s.depositExplained) {
         x.add('major', 'fin', lbl + ': balance jumped sharply', 'From ' + U.money(open, x.cur) + ' to ' + U.money(close, x.cur) + ' during the statement period.', 'Explain the increase with documents.');
       }
-      if (close !== null && close < 0) x.add('critical', 'fin', lbl + ' is overdrawn', U.money(close, x.cur), 'Funds must be positive and available.');
-      // salary consistency
+      // an optional host statement that ends overdrawn is already reported with its month-end balances
+      if (close !== null && close < 0 && !(optional && (s.monthEnds || []).length >= 2)) x.add(optional ? 'major' : 'critical', 'fin', lbl + ' is overdrawn', U.money(close, x.cur) + ' at the end of the statement.' + optNote, optional ? 'Leave it out or replace it with a statement in credit.' : 'Funds must be positive and available.');
+      // salary consistency — only the applicant's own account against the applicant's own HR letter
       const e = x.c.employment || {};
       const sal = U.num(e.monthlySalary);
-      if (who === 'applicant' && sal && inc && (!e.salaryCurrency || e.salaryCurrency === x.cur)) {
-        const diff = Math.abs(inc - sal) / sal;
+      const credited = U.num(s.salaryCredit) || inc;
+      if (who === 'applicant' && sal && credited && (!e.salaryCurrency || e.salaryCurrency === x.cur)) {
+        const diff = Math.abs(credited - sal) / sal;
         if (diff > 0.2) {
           x.add('major', 'fin', 'Salary on employment letter does not match statement income',
-            'Letter: ' + U.money(sal, x.cur) + '/month; average credited: ' + U.money(inc, x.cur) + '/month (' + Math.round(diff * 100) + '% difference).',
+            'Letter: ' + U.money(sal, x.cur) + '/month; average credited: ' + U.money(credited, x.cur) + '/month (' + Math.round(diff * 100) + '% difference).',
             'Make sure the HR letter states the net salary actually paid into this account, or explain other income.');
         } else x.ok('fin', 'Salary credited matches the employment letter');
       }
     });
-    if (sponsorName && x.t.fundedBy === 'sponsor' && !sts.some((s) => s.holder && U.compareNames(sponsorName, s.holder).status !== 'mismatch')) {
+    if (sponsorName && x.t.fundedBy === 'sponsor' && !fin.formalObligation && !sts.some((s) => s.hostDoc || (s.holder && U.compareNames(sponsorName, s.holder).status !== 'mismatch'))) {
       x.add('major', 'fin', 'Sponsor declared but no sponsor bank statement found', 'Sponsor: ' + sponsorName + '.', "Add the sponsor's statement.");
     }
     x.metrics.fundsOwn = own;
@@ -587,7 +608,8 @@
         return;
       }
       const issued = U.day(st.issued);
-      const max = V.docs.maxAge[d.id];
+      // the host's statement next to a certified formal obligation is optional; its age is reported with the statement
+      const max = d.id === 'sponsor_bank' && x.fin.formalObligation ? null : V.docs.maxAge[d.id];
       if (st.signed === 'no' && STAMP_REQUIRED[d.id]) {
         x.add(STAMP_REQUIRED[d.id], 'docs', d.label + ' is not signed / stamped', st.file ? 'File: ' + st.file + '.' : '', d.id === 'application_form' ? 'The applicant must sign the application form.' : 'Get the original stamped and signed by the issuer.');
       }
@@ -668,12 +690,98 @@
     if (x.days && x.days <= 21) { s += 5; why.push('short trip +5'); }
     const recentRef = (h.refusals || []).filter((r) => U.day(r.date) !== null && x.T - U.day(r.date) < 730).length;
     if (recentRef) { s -= 10 * recentRef; why.push('recent refusals −' + 10 * recentRef); }
+    // TODO(human): risk deductions an officer weighs against the anchors above.
+    // Available: x.metrics.noTravelHistory (true when the movement certificate shows no exit from Egypt),
+    // (x.c.host || {}).relationship ('friend', 'brother', 'spouse' …), x.ap.maritalStatus ('single', 'married' …).
+    // Subtract points and explain each one, e.g.: s -= 5; why.push('no travel history −5');
     s = Math.max(0, Math.min(100, s));
     x.metrics.ties = { score: s, why, label: s >= 70 ? 'Strong' : s >= 45 ? 'Moderate' : 'Weak' };
     if (x.P !== 'us_iv' && s < 45) {
       x.add('major', 'emp', 'Weak return anchors (score ' + s + '/100)',
         (x.isUS ? 'Under INA 214(b) the officer presumes immigrant intent until ties are shown.' : 'Schengen Visa Code Art. 32(1)(b): refusal if there are reasonable doubts about the intention to leave.') + ' Factors: ' + (why.join(', ') || 'none') + '.',
         'Add evidence of job, property, family responsibilities, business, and previous compliant travel.');
+    }
+  }
+
+  /* ---------- what a consular officer weighs beyond the checklist ---------- */
+  function officerChecks(x) {
+    const fin = x.fin;
+    const vo = fin.formalObligation;
+    const h = x.c.history || {};
+    const host = x.c.host || {};
+    // 1. the formal obligation itself
+    if (vo) {
+      const pe = U.day(vo.plannedEntry);
+      if (pe !== null && x.entry !== null && x.entry < pe) {
+        x.ev(x.add('major', 'fin', 'Trip starts before the formal obligation does', 'The obligation runs from ' + U.fmt(pe) + '; the trip starts ' + U.fmt(x.entry) + '.', 'Ask the host to have the obligation re-issued with the real entry date.'), vo.file, { date: vo.plannedEntry }, 'Planned entry on the obligation');
+      } else if (pe !== null && x.entry !== null && x.entry !== pe) {
+        x.ev(x.add('minor', 'fin', 'Entry date on the formal obligation differs from the trip', 'Obligation: entry ' + U.fmt(pe) + (vo.plannedDays ? ', ' + vo.plannedDays + ' days' : '') + '. Trip: ' + U.fmt(x.entry) + ' – ' + U.fmt(x.exit) + '. It still applies (it runs from that date until the stay ends), but the officer may ask why the dates moved.', 'Mention the changed dates in the cover letter.'), vo.file, { date: vo.plannedEntry }, 'Planned entry on the obligation');
+      }
+      if (vo.plannedDays && x.days > vo.plannedDays) x.add('major', 'fin', 'Trip is longer than the stay on the formal obligation', x.days + ' days vs ' + vo.plannedDays + ' days declared to the authority.', 'Shorten the trip or have the obligation re-issued.');
+      const cert = U.day(vo.certifiedOn);
+      if (cert !== null && x.T - cert > 183) x.add('major', 'fin', 'Formal obligation is more than 6 months old', 'Certified ' + U.fmt(cert) + '. German missions usually accept it for about 6 months.', 'Ask the host to obtain a new one.');
+      if (vo.capacityProven === 'no') x.add('critical', 'fin', 'The authority marked the host\'s finances as NOT proven', 'On the formal obligation the box "nicht nachgewiesen" is ticked.', 'The obligation does not prove funds — show the applicant\'s own funds or find another sponsor.');
+      else if (vo.capacityProven === 'credible') x.add('minor', 'fin', 'The authority only found the host\'s finances "credible", not proven', '"glaubhaft gemacht" is weaker than "nachgewiesen".', 'Add the host\'s income proof.');
+      else if (vo.capacityProven !== 'yes') x.add('info', 'fin', 'Check the tick box on the formal obligation', 'The photo is too unclear to read which box the authority ticked. "nachgewiesen" (proven) is the strong one.', 'Bring the ORIGINAL formal obligation to the appointment — a copy is not accepted.');
+      else x.ok('fin', 'Host\'s financial capacity certified as proven');
+      if (vo.inviteeName && x.name && U.compareNames(x.name, vo.inviteeName).status === 'mismatch') x.add('critical', 'fin', 'The formal obligation is for someone else', 'It names ' + vo.inviteeName + '.', 'The obligation must name the applicant.');
+      const ff = x.t.formFunding;
+      if (ff && !ff.allExpenses) x.add('minor', 'fin', 'Application form under-states the sponsorship', 'Field 32 ticks only ' + [ff.accommodationProvided ? '"accommodation provided"' : '', ff.self ? '"by the applicant himself/herself"' : ''].filter(Boolean).join(' and ') + ', but the formal obligation covers all costs.', 'Also tick "all expenses covered during the stay" for the sponsor in field 32.');
+    }
+    // 2. money the applicant says he will spend himself
+    const own = (fin.statements || []).filter((s) => !s.hostDoc);
+    if (x.t.selfContribution && !own.length) {
+      x.add('major', 'fin', 'The applicant says he pays part of the trip, but his own bank statement is missing', 'The form / cover letter say he contributes from his own money (field 32: cash or credit card). Nothing in the file shows those funds.', 'Add his own stamped bank statement for the last 3–6 months, or remove the claim.');
+    }
+    // 3. travel history and passports
+    const mv = h.movement;
+    if (mv && mv.noMovements) {
+      x.add('minor', 'hist', 'First trip abroad — no travel history', 'The movement certificate records no exit from Egypt. With no record of returning on time, the officer relies entirely on job, family and money ties.', 'Make the ties strong and documented: social-insurance print, payslips, property, family obligations.');
+      x.metrics.noTravelHistory = true;
+    }
+    if (mv && (mv.passports || []).length >= 2) {
+      const years = (mv.passports || []).map((p) => p.year).filter(Boolean);
+      const sameYear = years.filter((y, i) => years.indexOf(y) !== i);
+      const recent = years.filter((y) => y >= new Date(U.iso(x.T)).getFullYear() - 4).length;
+      if (sameYear.length || recent >= 3) {
+        x.ev(x.add('major', 'id', U.plural(mv.passports.length, 'passport') + ' issued in a short time',
+          (mv.passports || []).map((p) => p.number + (p.year ? ' (' + p.year + ')' : '')).join(', ') + (sameYear.length ? ' — two in ' + sameYear[0] : '') + '. Officers ask why: lost or stolen passports draw extra checks.',
+          'Explain in the cover letter (e.g. profession updated, damaged, lost — with the police report if lost).'), mv.file, { text: mv.passports[0].number }, 'Passports held');
+      }
+    }
+    // 4. who is being visited
+    const rel = String(host.relationship || (fin.sponsor || {}).relationship || '').toLowerCase();
+    const family = /spouse|husband|wife|son|daughter|father|mother|parent|brother|sister|uncle|aunt|cousin|nephew|niece|grand/.test(rel);
+    if (host.name && rel && !family && (x.t.purpose === 'family' || x.t.accommodationType === 'host')) {
+      const told = x.c.coverLetter && x.c.coverLetter.howMet;
+      x.add(told ? 'minor' : 'major', 'emp', 'Host is a ' + rel + ', not a relative' + (told ? '' : ' — the file never says how you know each other'),
+        'Visits to unrelated hosts are checked closely: the officer will ask how and when you met, how often, and how you keep in touch.' + (x.metrics.noTravelHistory ? ' With no travel history this is the main question of the interview.' : ''),
+        'Explain in the cover letter how you met and add evidence: photos together, message history, earlier meetings.');
+    }
+    // 5. host name spelled the same everywhere
+    const hv = (host.nameVariants || []).filter((v) => v.name);
+    for (let i = 1; i < hv.length; i++) {
+      const r = U.compareNames(hv[0].name, hv[i].name);
+      if (r.status === 'variant') {
+        x.ev(x.add('minor', 'id', 'Host\'s name spelled differently in ' + hv[i].source, '"' + hv[i].name + '" vs "' + hv[0].name + '" (' + (r.diffs || []).join(', ') + ').', 'Use the spelling from the host\'s passport everywhere.'), hv[i].source, { text: hv[i].name.split(' ')[1] || hv[i].name }, 'As written');
+      }
+    }
+    // 6. flight reservation that has lapsed
+    const fh = x.c.flightHold;
+    if (fh && fh.held) {
+      const ex = U.day(fh.expires);
+      if (ex !== null && ex < x.T) x.ev(x.add('major', 'dates', 'Flight reservation has expired', 'It was a booking on hold until ' + U.fmt(ex) + ' (unpaid holds are cancelled automatically). The officer may check the booking reference.', 'Make a fresh reservation a few days before the appointment, or buy a refundable ticket.'), fh.file, { text: 'ON HOLD' }, 'Booking on hold');
+      else x.add('info', 'dates', 'Flight is a reservation on hold', fh.expires ? 'Valid until ' + U.fmt(U.day(fh.expires)) + '.' : '', 'Renew it if it lapses before the appointment.');
+    }
+    // 7. one phone number across the file
+    const phones = [...new Set((x.ap.phones || []).map((p) => p.value))];
+    if (phones.length > 1) x.add('minor', 'data', 'Different phone numbers in the file', (x.ap.phones || []).map((p) => '+' + p.value + ' (' + p.source + ')').join(', ') + '.', 'Use one number consistently, or make sure both reach the applicant.');
+    // 8. what the trip costs against what he earns
+    const e = x.c.employment || {};
+    const sal = U.num(e.monthlySalary);
+    const fare = x.c.flightFare;
+    if (sal && fare && fare.amount && (!e.salaryCurrency || !fare.currency || e.salaryCurrency === fare.currency) && fare.amount > 2 * sal) {
+      x.add('minor', 'fin', 'The ticket costs ' + Math.round((fare.amount / sal) * 10) / 10 + ' months of salary', U.money(fare.amount, fare.currency || e.salaryCurrency) + ' fare vs ' + U.money(sal, e.salaryCurrency) + '/month. The officer will want to see where that money comes from.', 'Show savings or state clearly who pays for the ticket.');
     }
   }
 
@@ -933,7 +1041,14 @@
       required = R.schengenFundsDefault * x.days;
       basis = '€' + R.schengenFundsDefault + '/day default';
     }
-    requireFunds(x, Math.round(required), 'EUR', basis);
+    if (x.fin.formalObligation && cons === 'DE') {
+      // § 68 AufenthG: the host is liable for all living and return costs — the mission accepts this instead of the applicant's funds
+      Object.assign(x.metrics, { fundsRequired: Math.round(required), fundsCur: 'EUR', fundsBasis: basis, fundsCoveredBy: 'formal_obligation' });
+      x.ok('fin', 'Living and return costs covered by the formal obligation (Verpflichtungserklärung)');
+    } else {
+      if (x.fin.formalObligation) x.add('major', 'fin', 'A German formal obligation only counts for Germany', 'The file goes to ' + R.countryName(cons) + ', which does not accept a Verpflichtungserklärung as proof of funds.', 'Use that state\'s own sponsorship form or show funds.');
+      requireFunds(x, Math.round(required), 'EUR', basis);
+    }
     // minor
     if (x.age !== null && x.age < 18 && !(x.c.minor || {}).bothParentsTravel) {
       x.add('info', 'prog', 'Minor applicant', 'Parental consent signed by both parents (notarized, legalized) and the birth certificate are required.', '');
@@ -1177,6 +1292,7 @@
     }
     idChecks(x);
     documentChecks(x, docList);
+    if (x.P === 'schengen') officerChecks(x);
     tiesScore(x);
     egyptChecks(x);
     (x.c.buildNotes || []).forEach((n) => {

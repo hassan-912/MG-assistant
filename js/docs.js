@@ -26,6 +26,8 @@
     sponsor_letter: ['Sponsorship letter', 'financial', 'SponsorLetter'],
     sponsor_bank: ["Sponsor's bank statements", 'financial', 'SponsorBankStatements'],
     sponsor_id: ["Sponsor's ID / passport copy", 'financial', 'SponsorID'],
+    sponsor_employment: ["Sponsor's proof of employment / income", 'financial', 'SponsorEmployment'],
+    formal_obligation: ['Formal obligation (Verpflichtungserklärung) — original', 'invitation', 'FormalObligation'],
     property_docs: ['Property ownership documents', 'ties', 'PropertyDocs'],
     employment_letter: ['Employment letter with approved leave dates', 'employment', 'EmploymentLetter'],
     business_reg: ['Commercial register + tax card', 'employment', 'CommercialRegister'],
@@ -65,7 +67,7 @@
     employment: 'Occupation', ties: 'Ties', invitation: 'Purpose / invitation', civil: 'Civil documents',
   };
   // documents whose contents carry an issue date that must be recent (days)
-  D.maxAge = { photo: 183, sponsor_bank: 31, enrollment: 92, pension: 92,
+  D.maxAge = { photo: 183, sponsor_bank: 31, enrollment: 92, pension: 92, formal_obligation: 183,
     business_invitation: 92, invitation_letter: 92, police_certificates: 365, sponsor_letter: 92 };
 
   function ctxFacts(c) {
@@ -86,6 +88,8 @@
       property: c.ties && c.ties.property,
       bothParents: c.minor && c.minor.bothParentsTravel,
       hasHR: !!(c.documents && c.documents.employment_letter && c.documents.employment_letter.present),
+      // German formal obligation: the host's costs undertaking certified by the foreigners' authority replaces the applicant's own funds
+      obligation: !!(c.finances && c.finances.formalObligation),
     };
   }
 
@@ -138,12 +142,19 @@
       if (dests.length > 1) req('itinerary', 'Several destinations — consulate checks main destination and route.');
       else rec('itinerary');
       rec('cover_letter');
-      req('bank_statement', 'Last 3–6 months, issued within the last month.');
+      if (f.obligation) rec('bank_statement', 'The formal obligation covers the costs; your own statement still shows ties and anything you pay yourself.');
+      else req('bank_statement', 'Last 3–6 months, issued within the last month.');
       occupation();
-      sponsor(req);
+      if (f.obligation) {
+        // the certified obligation is the sponsorship proof: the host's bank papers become optional
+        req('sponsor_letter', 'Formal obligation (Verpflichtungserklärung) — bring the original.');
+        rec('sponsor_bank', 'Not needed when the foreigners\' authority certified the obligation — add only if it helps.');
+        req('sponsor_id', "Host's passport or ID card copy.");
+      } else sponsor(req);
       if (f.purpose === 'family' || f.hostStay) {
         req('invitation_letter', 'Visiting family/friends or staying with a host.');
         req('host_id', "Host's legal status in the Schengen state.");
+        rec('relationship_evidence', 'Photos, messages or earlier visits showing how you know the host.');
       }
       if (f.purpose === 'business') req('business_invitation');
       if (f.purpose === 'conference') req('event_registration');

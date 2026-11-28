@@ -154,6 +154,83 @@ test('docx reader', () => {
   eq(docxText(Buffer.concat([local, name, data, central, name, eocd])), 'Day 1 & Vienna');
 });
 
+/* ---- German-sponsored visit files (formal obligation, German form and statements) — synthetic names ---- */
+test('German bilingual application form: fields by number, official column stripped, field 32 ticks', () => {
+  const t = ['Antrag auf Erteilung eines Schengen-Visums Photo', 'Application for Schengen Visa',
+    '1 Name (Familienname) HASSAN Antrag eingereicht bei:', 'Surname (Family name) Botschaft/Konsulat',
+    '3 Vorname(n) OMAR ALI', '4 Geburtsdatum (Tag/Monat/Jahr) 14.03.1990', 'Date of birth (day/month/year) Sonstige Stelle:',
+    '7 Derzeitige Staatsangehörigkeit Ägypten', '9 Familienstand Ledig Verweigert', '13 Nummer des Reisedokuments A12345678',
+    '14 Ausstellungsdatum 01.02.2025', 'Date of issue', '15 Gültig bis 31.01.2032', 'Valid until', '19a Telefonnummer(n) 201000000001',
+    '23 Zweck(e) der Reise Besuche (Familie, Freunde)', '25 Mitgliedstaat der Hauptbestimmung (und andere Deutschland',
+    '27 Anzahl der beantragten Einreisen Einmalige Einreise', '27a Datum der geplanten Ankunft des ersten geplanten 05.01.2027',
+    '27b Datum der geplanten Abreise aus dem Schengen-Raum nach 11.01.2027',
+    '30* Name und Vorname der einladenden Person(en) in dem MUELLER, ANNA MARIA, 01.01.1970, BERLIN,',
+    '32* Die Reisekosten und die Lebenshaltungskosten während des X', 'vom Antragsteller selbst / by the applicant himself/herself',
+    'X von einem Sponsor (Gastgeber, Unternehmen, Organisation), bitte nähere', 'X Zur Verfügung gestellte Unterkunft / Accommodation provided',
+    '33 Nachname und Vorname der Person'].join('\n');
+  const d = parseDocument('form.pdf', read(t));
+  eq([d.docType, d.passport.surname, d.passport.givenNames, d.dateOfBirthShown, d.passportNumberShown, d.passport.expiryDate, d.passport.nationality],
+    ['application_form', 'HASSAN', 'OMAR ALI', '1990-03-14', 'A12345678', '2032-01-31', 'EG']);
+  eq([d.application.entryDate, d.application.exitDate, d.application.memberStateApplied, d.application.purpose, d.application.entriesRequested, d.application.maritalStatus],
+    ['2027-01-05', '2027-01-11', 'DE', 'family', 'single', 'single']);
+  eq([d.host.name, d.application.fundedBy, d.application.funding.self, d.application.funding.accommodationProvided, d.application.funding.allExpenses, d.documentDate],
+    ['ANNA MARIA MUELLER', 'sponsor', true, true, false, '']);
+});
+
+test('German bank statement: EUR from IBAN, several monthly statements, month-end balances, cash deposit', () => {
+  const t = ['Deutsche Bank AG', 'Filiale Berlin', 'Kontoauszug vom 01.05.2026 bis 31.05.2026', 'Kontoinhaber: A nna Mueller',
+    'Auszug Seite von IBAN Alter Saldo per 30.04.2026', '5 1 9 DE00 1234 5678 9012 3456 78 EUR + 59,32',
+    '07.05 . 07.05 . SEPA Überweisung von + 2.412,13', '2026 2026 Fahrschule Beispiel', 'Lohn April 2026',
+    '22.05 . 22.05 . Verwendungszweck/ Kundenreferenz + 3.300,00', '2026 2026 Einzahlung 22.05.2026 15:19',
+    'Filialnummer Kontonummer Neuer Saldo', '0000 EUR + 295,85',
+    'Kontoauszug vom 01.06.2026 bis 30.06.2026', 'Auszug Seite von IBAN Alter Saldo per 31.05.2026', '5 1 9 DE00 1234 5678 9012 3456 78 EUR + 295,85',
+    '07.06 . 07.06 . SEPA Überweisung von + 2.784,27', '2026 2026 Fahrschule Beispiel', 'Lohn Mai 2026',
+    'Filialnummer Kontonummer Neuer Saldo', '0000 EUR - 408,17'].join('\n');
+  const d = parseDocument('statement.pdf', read(t));
+  const B = d.bank;
+  eq([d.docType, B.currency, B.accountHolder, B.periodFrom, B.periodTo, B.openingBalance, B.closingBalance, B.monthEndBalances, B.overdrawnMonthEnds],
+    ['bank_statement', 'EUR', 'Anna Mueller', '2026-05-01', '2026-06-30', 59.32, -408.17, [295.85, -408.17], 1]);
+  eq([B.monthlySalaryCredit, B.largestDeposit, B.largestDepositDate, B.largestDepositCash], [2598, 3300, '2026-05-22', true]);
+});
+
+test('appointment letter: booked date (not the first date on the page), Germany from "Federal Foreign Office"', () => {
+  const t = 'New fingerprint age requirement: From 1 September 2026, accompanying children aged six\nCongratulations, your appointment is booked!\nYour appointment time is December 1, 2026 at 11:00 AM\n4. Travel Insurance that is 100% compliant with the Schengen requirements is mandatory\nIn accordance with the Federal Foreign Office\'s instructions\nVisa application centre\nAlexandria, Egypt';
+  const d = parseDocument('2-appointment.pdf', read(t));
+  eq([d.docType, d.appointment.date, d.appointment.forCountry, d.appointment.city], ['appointment', '2026-12-01', 'DE', 'Alexandria']);
+});
+
+test('cover letter: visiting a friend is the purpose, "my own resources" is not property, host named', () => {
+  const t = 'Dear Visa Officer,\nMy name is OMAR ALI HASSAN, holder of passport number A12345678. I am writing to explain my visit from 5 January 2027 to 11 January 2027.\nThe primary purpose of my trip is to visit my friend, Ms. Anna Marie Mueller, who resides in Berlin. I am also interested in exploring Germany as a tourist.\nMy friend has formally undertaken to cover my living expenses. I will also contribute towards some of my travel expenses using my own financial resources. As this will be my first travel experience outside Egypt.';
+  const d = parseDocument('motivation letter.pdf', read(t));
+  eq([d.application.purpose, d.ties.ownsProperty, d.application.fundedBy, d.application.selfContributes, d.host.name, d.host.relationship, d.coverLetter.firstTrip],
+    ['family', 'unknown', 'sponsor', true, 'Anna Marie Mueller', 'friend', true]);
+});
+
+test('movement certificate: no movements, every passport held, no single number quoted', () => {
+  const t = 'Movement Certificate\nmovements of Mr./ OMAR ALI HASSAN, Egyptian, during the period\nData of Automated Passport (3)\nPassport No. Year of Issue\n.....A11111111.... ...2026... ...Ordinary Passport...\n.....A12345678.... ...2026... ...Ordinary Passport...\n.....A22222222.... ...2022... ...Ordinary Passport...\nPassport Data as per movement records (0)\nIssued on 10/11/2026';
+  const d = parseDocument('12-Movements Certificate.pdf', read(t));
+  eq([d.docType, d.movement.noMovements, d.movement.passports.map((p) => p.number + '/' + p.year), d.passportNumberShown],
+    ['movement_certificate', true, ['A11111111/2026', 'A12345678/2026', 'A22222222/2022'], '']);
+});
+
+test('formal obligation (OCR of a photo): host and invited person, junk lines skipped', () => {
+  const t = 'Bundesrepublik Deutschland\nVERPFLICHTUNGSERKLARUNG\nFORMAL OBLIGATION\nName / Nom / Surname\nMueller\nVorname(n) / Prénom(s) / First name\nanna Maria\nGeburtstag und -ort / Né(e) le/a / Date and place of birth\n01.01.1970 Berlin\nPersonalausweis/ID-Karte LXPFCM123\nBeruf/ Profession / Profession ~~\n| Lehrerin             0    AINA\nName /Nom / Surname AT    VAT\nHassan\nese / Prénom(s) / First name\n¥\nOmar Ali i /\nBeziehung zum Antragsteller / Relationship to applicant\nFreund';
+  const d = parseDocument('Invitation Letter.pdf', read(t));
+  const F = d.formalObligation;
+  eq([d.docType, F.sponsorName, F.sponsorDob, F.sponsorProfession, F.sponsorId, F.inviteeName, F.relationship, d.application.fundedBy],
+    ['formal_obligation', 'Anna Maria Mueller', '1970-01-01', 'Lehrerin', 'LXPFCM123', 'Omar Ali Hassan', 'friend', 'sponsor']);
+});
+
+test('builder: host documents are recognised and a noisy MRZ is confirmed against the form', () => {
+  const form = parseDocument('form.pdf', read('Antrag auf Erteilung eines Schengen-Visums\n1 Name (Familienname) HASSAN\n3 Vorname(n) OMAR ALI\n13 Nummer des Reisedokuments A98765432\n4 Geburtsdatum (Tag/Monat/Jahr) 14.03.1990\n15 Gültig bis 31.01.2032\n30* Name und Vorname der einladenden Person(en) in dem MUELLER, ANNA, 01.01.1970, BERLIN,'));
+  const bank = parseDocument('Bank Statement.pdf', read('Kontoauszug vom 01.05.2026 bis 31.05.2026\nKontoinhaber: Anna Mueller\nAlter Saldo per 30.04.2026\nDE00 1234 5678 9012 3456 78 EUR + 59,32\nNeuer Saldo\nEUR + 95,85'));
+  const moved = V.builder.assignHostDocs([{ fileName: 'form.pdf', data: form }, { fileName: 'Bank Statement.pdf', data: bank }], []);
+  eq([V.builder.typeOf(moved[0]), V.builder.typeOf(moved[1]), moved[1].data.mainPersonRole], ['application_form', 'sponsor_bank', 'sponsor']);
+  // "A987654329EGY9510227M3307261" read as "ALS6909939EGYF510227M3I307261": 2 + 1 + 1 OCR errors
+  eq(V.builder.confirmMrz('AL876S4326EGYF003141M3I201314<<<<<LLLLLLL<C<<2', 'A98765432', '1990-03-14', '2032-01-31').ok, true);
+  eq(V.builder.confirmMrz('B11111119EGY8001010M3001019<<<<<<<<<<<<<<<<<4', 'A98765432', '1990-03-14', '2032-01-31').ok, false);
+});
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) {
   console.log('\nFailures:\n  ' + fails.join('\n  '));

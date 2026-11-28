@@ -69,11 +69,74 @@
     return 'schengen';
   };
 
+  /* ---- whose document is it? ----
+     Families upload the host's passport, bank statement and work contract together with the applicant's own papers.
+     Read as the applicant's, they produce false alarms (wrong name, "no leave dates", sponsor money counted as own).
+     A document is the host's when it names the host (from the formal obligation, application form field 30, invitation or
+     cover letter) and not the applicant, when its file name says so, or when it is a German work contract. */
+  const HOST_TYPE = { passport: 'host_id', bank_statement: 'sponsor_bank', employment_letter: 'sponsor_employment', payslips: 'sponsor_employment', residence_permit: 'host_id' };
+  B.assignHostDocs = function (files, notes) {
+    const typeOf = B.typeOf;
+    const byType = (t) => files.filter((f) => typeOf(f) === t);
+    const hostName = first(byType('formal_obligation'), (f) => str((f.data.formalObligation || {}).sponsorName))
+      || first(byType('application_form'), (f) => (f.data.host && f.data.host.kind !== 'hotel' ? str(f.data.host.name) : ''))
+      || first(byType('invitation_letter').concat(byType('cover_letter')), (f) => str((f.data.host || {}).name));
+    const appName = first(byType('application_form'), (f) => str(f.data.mainPersonName)) || first(byType('passport'), (f) => str(f.data.mainPersonName));
+    const long = (s) => U.tokens(s).filter((t) => t.length >= 4);
+    const hostToks = long(hostName);
+    const appToks = long(appName);
+    const has = (hay, toks) => toks.some((t) => (' ' + hay + ' ').indexOf(' ' + t + ' ') !== -1);
+    const moved = [];
+    const out = files.map((f) => {
+      const t = typeOf(f);
+      if (f.typeOverride || !HOST_TYPE[t]) return f;
+      const d = f.data;
+      const who = U.normName(d.mainPersonName);
+      const probe = str(d.nameProbe) || who;
+      const namesHost = hostToks.length && (has(who, hostToks) || (!who && has(probe, hostToks)) || (has(probe, hostToks) && !has(probe, appToks)));
+      const namesApplicant = appToks.length && has(who || probe, appToks);
+      const fileSaysHost = /sponsor|host|kafil|garant|invit|متكفل|كفيل|المضيف/i.test(f.fileName);
+      const foreignContract = t === 'employment_letter' && d.employment && d.employment.foreignContract;
+      if (!((namesHost && !namesApplicant) || (fileSaysHost && !namesApplicant) || foreignContract)) return f;
+      moved.push(f.fileName);
+      const issues = (d.issues || []).filter((i) => !/MRZ|leave dates|HR letter|Poor scan quality/i.test(i.text));
+      return Object.assign({}, f, { typeOverride: HOST_TYPE[t], hostDoc: true, data: Object.assign({}, d, { mainPersonRole: 'sponsor', issues }) });
+    });
+    if (moved.length) notes.push({ sev: 'info', cat: 'data', title: 'Host / sponsor documents recognised: ' + moved.join(', '), detail: hostName ? 'They name ' + hostName + ', not the applicant, so they are checked as the host\'s papers.' : 'Their file names or contents show they belong to the host.', fix: 'Wrong? Set the document type in the upload list.' });
+    return out;
+  };
+
+  /** Approximate substring match: the smallest edit distance between `needle` and any part of `hay`. */
+  function fuzzyFind(hay, needle) {
+    const n = needle.length;
+    let prev = new Array(n + 1).fill(0).map((_, j) => j);
+    let best = prev[n];
+    for (let i = 1; i <= hay.length; i++) {
+      const cur = [0];
+      for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (hay[i - 1] === needle[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[n]);
+      prev = cur;
+    }
+    return best;
+  }
+  const yymmdd = (iso) => (iso ? iso.slice(2, 4) + iso.slice(5, 7) + iso.slice(8, 10) : '');
+  /** The MRZ number line was read with OCR errors: does it still agree with the typed passport data? */
+  B.confirmMrz = function (raw2, number, dob, expiry) {
+    if (!raw2 || !number) return null;
+    const n = U.normId(number);
+    const numField = (n + '<<<<<<<<<').slice(0, 9);
+    const numOk = fuzzyFind(raw2, numField + U.mrzCheck(numField)) <= 2;
+    const dobOk = dob ? fuzzyFind(raw2, yymmdd(dob) + U.mrzCheck(yymmdd(dob))) <= 1 : false;
+    const expOk = expiry ? fuzzyFind(raw2, yymmdd(expiry) + U.mrzCheck(yymmdd(expiry))) <= 2 : false;
+    return { numOk, dobOk, expOk, ok: numOk && (dobOk || expOk) };
+  };
+
   B.build = function (files, opts) {
     opts = opts || {};
     files = (files || []).filter((f) => f && f.data);
     const notes = [];
     const note = (sev, title, detail, fix) => notes.push({ sev, cat: 'data', title, detail: detail || '', fix: fix || '' });
+    files = B.assignHostDocs(files, notes);
     const of = (...types) => files.filter((f) => types.indexOf(B.typeOf(f)) !== -1);
     const P = opts.program && opts.program !== 'auto' ? opts.program : B.detectProgram(files);
     const region = P === 'schengen' ? (a) => R.isSchengen(a) : (a) => a === 'US';
@@ -85,13 +148,34 @@
     const fx = opts.fx || null;
 
     /* ---- passport / applicant ---- */
-    const ppDocs = of('passport').filter((f) => f.data.passport && (f.data.passport.number || f.data.passport.mrzLine2));
+    const ppDocs = of('passport').filter((f) => f.data.passport && (f.data.passport.number || f.data.passport.mrzLine2 || f.data.passport.mrzRaw1));
     const pp = ppDocs.length ? Object.assign({}, ppDocs[0].data.passport) : {};
+    // the typed application form repeats the passport data (fields 1–16): use it to confirm a noisy MRZ and to fill gaps
+    const formPP = (of('application_form')[0] || { data: {} }).data.passport || {};
+    if (ppDocs.length && !pp.number && pp.mrzRaw1) {
+      const chk = B.confirmMrz(pp.mrzRaw2, formPP.number, formPP.dateOfBirth, formPP.expiryDate);
+      if (chk && chk.ok) {
+        Object.assign(pp, { number: formPP.number, dateOfBirth: formPP.dateOfBirth, expiryDate: formPP.expiryDate });
+        note('info', 'Passport number and dates confirmed from the MRZ', 'The machine-readable line was photographed with small OCR errors; it agrees with ' + formPP.number + ' and the dates typed on the application form.', '');
+      } else if (formPP.number) {
+        Object.assign(pp, { number: formPP.number, dateOfBirth: pp.dateOfBirth || formPP.dateOfBirth, expiryDate: pp.expiryDate || formPP.expiryDate });
+        note('minor', 'Passport number could not be confirmed from the bio page', 'The MRZ number line was unreadable, so ' + formPP.number + ' is taken from the application form.', 'Compare the passport bio page with the form by eye, or upload a flat, sharp scan of the bio page.');
+      }
+    }
+    if (ppDocs.length) {
+      ['issueDate', 'expiryDate', 'dateOfBirth', 'nationality'].forEach((k) => {
+        if (!pp[k] && formPP[k]) pp[k] = formPP[k];
+      });
+    }
     const numbers = [...new Set(ppDocs.map((f) => U.normId(f.data.passport.number)).filter(Boolean))];
     if (numbers.length > 1) {
       note('major', 'Several different passports uploaded', 'Numbers: ' + numbers.join(', ') + '. The first (' + numbers[0] + ') is treated as the current passport; the others as previous passports.', 'Review one applicant at a time and keep only the current passport bio page plus copies of old visas.');
     }
-    if (!ppDocs.length) note('critical', 'No passport bio page found among the uploads', 'Identity data and every cross-check depend on it.', 'Upload a clear scan of the passport bio page (with both MRZ lines).');
+    if (!ppDocs.length) {
+      note('critical', 'No passport bio page found among the uploads', 'Identity data and every cross-check depend on it.', 'Upload a clear scan of the passport bio page (with both MRZ lines).');
+      // still check the rest of the file against the passport data typed on the form
+      if (formPP.number) Object.assign(pp, formPP);
+    }
     // OCR look-alike letters in the MRZ name (no check digit protects names): correct them from typed documents
     const LOOK = ['OCQDU0G', 'IL1T', 'S5', 'B8E', 'MNH', 'KX', 'VYW', 'A4'];
     const confusable = (a, b) => a.length === b.length && a !== b && a.split('').every((ch, i) => ch === b[i] || LOOK.some((g) => g.indexOf(ch) !== -1 && g.indexOf(b[i]) !== -1));
@@ -221,15 +305,31 @@
     if (P === 'us_iv') purpose = 'immigration';
     c.trip.purpose = purpose;
     c.trip.entries = app('entriesRequested') || 'unknown';
-    const hostDoc = of('invitation_letter')[0];
-    const hostInfo = first(files, (f) => (f.data.host && f.data.host.name ? f.data.host : null)) || {};
-    c.host = { name: str(hostInfo.name), address: str(hostInfo.address), status: str(hostInfo.status), relationship: str(hostInfo.relationship) };
-    c.trip.accommodationType = c.stays.length && (hostDoc || c.host.name) ? 'mixed' : c.stays.length ? 'hotel' : hostDoc || c.host.name ? 'host' : 'none';
+    const voDoc = of('formal_obligation')[0];
+    const hostDoc = of('invitation_letter')[0] || voDoc;
+    // strongest source first: the authority-certified obligation, then the form, the invitation, the cover letter
+    const hostSources = of('formal_obligation', 'application_form', 'invitation_letter', 'cover_letter').filter((f) => f.data.host && f.data.host.name && f.data.host.kind !== 'hotel');
+    const hostInfo = hostSources.length ? hostSources[0].data.host : {};
+    const hostRel = first(hostSources, (f) => str(f.data.host.relationship));
+    c.host = { name: str(hostInfo.name), address: str(hostInfo.address) || first(hostSources, (f) => str(f.data.host.address)), status: str(hostInfo.status), relationship: hostRel, city: first(hostSources, (f) => str(f.data.host.city)) };
+    c.host.nameVariants = hostSources.map((f) => ({ source: f.fileName, type: B.typeOf(f), name: str(f.data.host.name) }));
+    const formFunding = first(of('application_form'), (f) => (f.data.application && f.data.application.funding ? f.data.application.funding : null)) || null;
+    const hostProvidesBed = !!(hostDoc || (formFunding && formFunding.accommodationProvided) || (c.host.name && (formFunding || {}).sponsor));
+    c.trip.accommodationType = c.stays.length && hostProvidesBed ? 'mixed' : c.stays.length ? 'hotel' : hostProvidesBed || c.host.name ? 'host' : 'none';
     let funded = app('fundedBy');
-    if (!funded) funded = types.has('sponsor_letter') || types.has('sponsor_bank') ? 'sponsor' : types.has('scholarship') ? 'scholarship' : 'self';
+    if (!funded) funded = voDoc || types.has('sponsor_letter') || types.has('sponsor_bank') ? 'sponsor' : types.has('scholarship') ? 'scholarship' : 'self';
     c.trip.fundedBy = funded;
-    const sp = first(files, (f) => (f.data.sponsor && f.data.sponsor.name ? f.data.sponsor : null)) || {};
-    c.finances.sponsor = { name: str(sp.name), relationship: str(sp.relationship) };
+    c.trip.formFunding = formFunding;
+    c.trip.selfContribution = !!((formFunding && formFunding.self) || of('cover_letter').some((f) => (f.data.application || {}).selfContributes));
+    const sp = first(of('formal_obligation', 'sponsor_letter', 'application_form', 'invitation_letter', 'cover_letter').concat(files), (f) => (f.data.sponsor && f.data.sponsor.name ? f.data.sponsor : null)) || {};
+    c.finances.sponsor = { name: str(sp.name) || (funded === 'sponsor' ? c.host.name : ''), relationship: str(sp.relationship) || hostRel };
+    if (voDoc) {
+      const vo = voDoc.data.formalObligation || {};
+      c.finances.formalObligation = {
+        sponsorName: str(vo.sponsorName), inviteeName: str(vo.inviteeName), relationship: str(vo.relationship), plannedEntry: date(vo.plannedEntry), plannedDays: num(vo.plannedDays),
+        certifiedOn: date(vo.certifiedOn), authority: str(vo.authority), capacityProven: str(vo.capacityProven) || 'unknown', profession: str(vo.sponsorProfession), file: voDoc.fileName,
+      };
+    }
     if (!c.finances.sponsor.name) {
       const sb = of('sponsor_bank', 'sponsor_letter', 'sponsor_id').find((f) => f.data.mainPersonName);
       if (sb) c.finances.sponsor.name = str(sb.data.mainPersonName);
@@ -316,10 +416,38 @@
         holder: str(b.accountHolder) || str(f.data.mainPersonName), from: date(b.periodFrom), to: date(b.periodTo), issued: date(f.data.documentDate),
         opening: convOrBlank(b.openingBalance), closing: convOrBlank(b.closingBalance), avgIncome: convOrBlank(b.averageMonthlyCredits),
         largestDeposit: convOrBlank(b.largestDeposit), largestDepositDate: date(b.largestDepositDate),
-        depositExplained: /salary|payroll|pension|maturity|certificate|transfer from own|dividend/i.test(str(b.largestDepositDescription)),
+        depositExplained: !b.largestDepositCash && /salary|payroll|pension|maturity|certificate|transfer from own|dividend/i.test(str(b.largestDepositDescription)),
+        depositCash: !!b.largestDepositCash, depositDescription: str(b.largestDepositDescription),
         largestDepositRaw: num(b.largestDeposit) === null ? '' : b.largestDeposit, file: f.fileName,
+        salaryCredit: convOrBlank(b.monthlySalaryCredit), lowest: convOrBlank(b.lowestBalance), overdrawnMonthEnds: num(b.overdrawnMonthEnds) || 0,
+        monthEnds: (b.monthEndBalances || []).map((v) => convOrBlank(v)), statementCount: num(b.statementCount) || 1,
+        hostDoc: !!f.hostDoc || B.typeOf(f) === 'sponsor_bank', rawCurrency: cur,
       });
     });
+
+    /* ---- facts an officer weighs: travel history, passports held, contact details, the ticket ---- */
+    const mv = of('movement_certificate').find((f) => f.data.movement);
+    if (mv) {
+      const m = mv.data.movement;
+      const cur = U.normId(c.passport.number);
+      const held = (m.passports || []).map((p) => ({ number: U.normId(p.number), year: p.year }));
+      c.history.movement = { noMovements: !!m.noMovements, passports: held, file: mv.fileName };
+      const older = held.map((p) => p.number).filter((n) => n && n !== cur);
+      if (older.length) c.passport.previousNumbers = [...new Set(String(c.passport.previousNumbers || '').split(',').filter(Boolean).concat(older))].join(',');
+      if (cur && held.length && !held.some((p) => p.number === cur)) note('major', 'Current passport is not on the movement certificate', 'The certificate lists ' + held.map((p) => p.number).join(', ') + ' but the passport is ' + cur + '.', 'Request a movement certificate issued after the current passport.');
+    }
+    const fl = of('flight').find((f) => f.data.flightHold);
+    if (fl) c.flightHold = Object.assign({ file: fl.fileName }, fl.data.flightHold);
+    const fareDoc = of('flight').find((f) => f.data.flightFare);
+    if (fareDoc) c.flightFare = fareDoc.data.flightFare;
+    c.applicant.phones = files.map((f) => {
+      const p = B.typeOf(f) === 'application_form' ? str((f.data.application || {}).phone) : str(f.data.contactPhone);
+      return p ? { source: f.fileName, value: p.replace(/^0/, '20') } : null;
+    }).filter(Boolean);
+    const cl = of('cover_letter').find((f) => f.data.coverLetter);
+    c.coverLetter = cl ? Object.assign({ file: cl.fileName }, cl.data.coverLetter) : null;
+    if (!c.applicant.nationality) c.applicant.nationality = cc(formPP.nationality);
+    if (!c.applicant.maritalStatus) c.applicant.maritalStatus = str(app('maritalStatus')).toLowerCase();
 
     /* ---- ties ---- */
     const tie = (k) => files.some((f) => f.data.ties && f.data.ties[k] === 'yes');
@@ -402,6 +530,12 @@
         };
         if (!prev || (prev.form === 'copy' && entryDoc.form !== 'copy')) c.documents[t] = entryDoc;
         else if (entryDoc.translation === 'certified') prev.translation = 'certified';
+        // one paper can stand for several checklist items: the German formal obligation is both the invitation and the
+        // sponsorship undertaking; the host's passport identifies the sponsor
+        const alsoCounts = { formal_obligation: ['invitation_letter', 'sponsor_letter'], host_id: ['sponsor_id'] }[t] || [];
+        alsoCounts.forEach((id) => {
+          if (!c.documents[id]) c.documents[id] = Object.assign({}, entryDoc, { via: t });
+        });
       }
       c.docFiles.push({
         file: f.fileName, type: t, role: d.mainPersonRole, name: str(d.mainPersonName), passportNo: U.normId(d.passportNumberShown), dob: date(d.dateOfBirthShown),
