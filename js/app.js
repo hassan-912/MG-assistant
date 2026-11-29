@@ -178,12 +178,16 @@
   async function runAiReview() {
     if (!lastCase || !lastReport) return toast('Run the basic review first.');
     const done = state.files.filter((f) => f.status === 'done' && f.data);
-    const coverFile = done.find((f) => f.data.docType === 'cover_letter');
-    const planFile = done.find((f) => f.data.docType === 'itinerary');
-    if (!coverFile && !planFile) {
-      // Try to find any text document as fallback
-      const anyText = done.find((f) => f.data.sourceText);
-      if (!anyText) return toast('No cover letter or travel plan found in the uploaded documents.');
+    let coverFile = done.find((f) => f.data.docType === 'cover_letter');
+    let planFile = done.find((f) => f.data.docType === 'itinerary');
+    // Collect all available document text for AI review
+    const coverText = (coverFile && coverFile.data.sourceText) || '';
+    const planText = (planFile && planFile.data.sourceText) || '';
+    // If no specific docs found, gather all text from uploaded documents
+    let allText = '';
+    if (!coverText && !planText) {
+      allText = done.map((f) => (f.data.sourceText || '')).filter(Boolean).join('\n\n---\n\n');
+      if (!allText) return toast('No readable text found in the uploaded documents.');
     }
     aiReview = { loading: true, findings: [], summary: '', status: '', error: '' };
     tab = 'ai';
@@ -199,7 +203,7 @@
     try {
       const r = await fetch('api/gemini-review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ coverLetter: (coverFile && coverFile.data.sourceText) || '', travelPlan: (planFile && planFile.data.sourceText) || '', caseData }),
+        body: JSON.stringify({ coverLetter: coverText || allText, travelPlan: planText, caseData }),
       });
       const data = await r.json();
       if (!r.ok) { aiReview = { loading: false, findings: [], summary: '', status: 'error', error: data.error || 'Request failed.', cover_letter: null, travel_plan: null }; }
