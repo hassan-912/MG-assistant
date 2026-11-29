@@ -345,6 +345,9 @@ td.st-ok { color: var(--ok-ink); } td.st-bad { color: var(--crit-ink); font-weig
 .ai-intro .err { color: var(--bad, #c62828); }
 .ai-summary { padding: 12px 16px; border-radius: 8px; background: var(--surface, #f5f5f5); margin-bottom: 16px; }
 .ai-badge { display: inline-block; padding: 4px 12px; border-radius: 20px; background: linear-gradient(135deg, #4285f4, #9b72cb); color: #fff; font-size: 12px; font-weight: 600; letter-spacing: .3px; margin-bottom: 12px; }
+.ai-section { margin-bottom: 24px; }
+.ai-section-title { font-size: 16px; font-weight: 700; margin: 0 0 8px; padding-bottom: 8px; border-bottom: 2px solid var(--border, #e0e0e0); }
+.f-why { font-size: 13px; opacity: .85; margin: 4px 0 8px; font-style: italic; }
 
 /* ---------- print ---------- */
 @media print {

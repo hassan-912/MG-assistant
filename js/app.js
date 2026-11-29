@@ -350,7 +350,8 @@
     html += metric('Required documents', docsOk + ' / ' + docsReq.length, docsOk === docsReq.length ? 'complete' : docsReq.length - docsOk + ' missing');
     html += '</div></div>';
 
-    const aiCount = aiReview && !aiReview.loading && !aiReview.error && aiReview.findings && aiReview.findings.length ? ' · ' + aiReview.findings.length : '';
+    const aiTotal = aiReview && !aiReview.loading && !aiReview.error ? ((aiReview.cover_letter?.findings?.length || 0) + (aiReview.travel_plan?.findings?.length || 0) || (aiReview.findings?.length || 0)) : 0;
+    const aiCount = aiTotal ? ' · ' + aiTotal : '';
     const tabs = [['findings', 'Findings'], ['ai', 'Cover Letter & Travel Plan' + aiCount], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
     html += '<div class="' + cardCls + '" style="animation-delay:80ms"><div class="tabs-wrap"><div class="tabs" role="tablist"><span class="seg-thumb" aria-hidden="true"></span>' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '" class="' + (tab === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div></div>';
 
@@ -396,14 +397,32 @@
       ah = '<div class="ai-intro"><p class="err">' + esc(aiReview.error) + '</p><button class="btn btn-blue" id="btnAiReview">Retry</button></div>';
     } else {
       ah += '<p class="ai-badge">AI-powered review</p>';
-      if (aiReview.summary) ah += '<p class="ai-summary"><b>Assessment:</b> ' + esc(aiReview.summary) + '</p>';
-      if (!aiReview.findings.length) ah += '<p class="perf">No significant issues found by the AI reviewer.</p>';
-      else {
+      const renderSection = (label, sec) => {
+        if (!sec) return '';
+        let s = '<div class="ai-section"><h3 class="ai-section-title">' + label + '</h3>';
+        if (sec.summary) s += '<p class="ai-summary">' + esc(sec.summary) + '</p>';
+        if (!sec.findings || !sec.findings.length) { s += '<p class="perf">No issues found.</p>'; }
+        else {
+          sec.findings.forEach((f) => {
+            const sev = f.severity || 'minor';
+            s += '<article class="finding2 ' + sev + ' anim-in"><div class="f-head"><h4>' + esc(f.title) + '</h4></div>';
+            if (f.detail) s += '<p class="f-what">' + esc(f.detail) + '</p>';
+            if (f.reason) s += '<p class="f-why"><b>Why:</b> ' + esc(f.reason) + '</p>';
+            if (f.quote) s += '<p class="f-what" style="border-left:3px solid var(--border);padding-left:12px;opacity:.8">"' + esc(f.quote) + '"</p>';
+            if (f.action) s += '<p class="f-fix"><b>What to do:</b> ' + esc(f.action) + '</p>';
+            s += '</article>';
+          });
+        }
+        return s + '</div>';
+      };
+      ah += renderSection('Cover Letter', aiReview.cover_letter);
+      ah += renderSection('Travel Plan', aiReview.travel_plan);
+      // fallback for old format
+      if (!aiReview.cover_letter && !aiReview.travel_plan && aiReview.findings) {
         aiReview.findings.forEach((f) => {
           const sev = f.severity || 'minor';
-          ah += '<article class="finding2 ' + sev + ' anim-in"><div class="f-head"><h4>' + esc(f.title) + '</h4><span class="cat-tag">' + esc(f.section === 'cover_letter' ? 'Cover letter' : f.section === 'travel_plan' ? 'Travel plan' : f.section || '') + '</span></div>';
+          ah += '<article class="finding2 ' + sev + ' anim-in"><div class="f-head"><h4>' + esc(f.title) + '</h4></div>';
           if (f.detail) ah += '<p class="f-what">' + esc(f.detail) + '</p>';
-          if (f.quote) ah += '<p class="f-what" style="border-left:3px solid var(--border);padding-left:12px;opacity:.8">"' + esc(f.quote) + '"</p>';
           if (f.action) ah += '<p class="f-fix"><b>What to do:</b> ' + esc(f.action) + '</p>';
           ah += '</article>';
         });
