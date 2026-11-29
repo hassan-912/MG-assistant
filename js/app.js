@@ -184,11 +184,13 @@
     aiReview = { loading: true, findings: [], summary: '', status: '', error: '' };
     tab = 'ai';
     renderReport();
+    const emp = lastCase.employment || {};
+    const fin = lastCase.finances || {};
     const caseData = {
-      applicant: lastCase.applicant, trip: lastCase.trip, passport: { number: lastCase.passport.number, expiryDate: lastCase.passport.expiryDate },
-      flights: lastCase.flights, stays: lastCase.stays, insurance: lastCase.insurance,
-      employment: { status: lastCase.employment.status, employer: lastCase.employment.employer, monthlySalary: lastCase.employment.monthlySalary, salaryCurrency: lastCase.employment.salaryCurrency },
-      finances: { currency: lastCase.finances.currency, statements: lastCase.finances.statements.map((s) => ({ bank: s.bank, closing: s.closing, from: s.from, to: s.to })) },
+      applicant: lastCase.applicant || {}, trip: lastCase.trip || {}, passport: { number: (lastCase.passport || {}).number, expiryDate: (lastCase.passport || {}).expiryDate },
+      flights: lastCase.flights || [], stays: lastCase.stays || [], insurance: lastCase.insurance || {},
+      employment: { status: emp.status, employer: emp.employer, monthlySalary: emp.monthlySalary, salaryCurrency: emp.salaryCurrency },
+      finances: { currency: fin.currency, statements: (fin.statements || []).map((s) => ({ bank: s.bank, closing: s.closing, from: s.from, to: s.to })) },
     };
     try {
       const r = await fetch('api/gemini-review', {
@@ -344,8 +346,8 @@
     html += metric('Required documents', docsOk + ' / ' + docsReq.length, docsOk === docsReq.length ? 'complete' : docsReq.length - docsOk + ' missing');
     html += '</div></div>';
 
-    const aiLabel = aiReview && !aiReview.loading && !aiReview.error && aiReview.findings && aiReview.findings.length ? 'Gemini Red · ' + aiReview.findings.length : 'Gemini Red';
-    const tabs = [['findings', 'Findings'], ['ai', aiLabel], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
+    const aiCount = aiReview && !aiReview.loading && !aiReview.error && aiReview.findings && aiReview.findings.length ? ' · ' + aiReview.findings.length : '';
+    const tabs = [['findings', 'Findings'], ['ai', 'Cover Letter & Travel Plan' + aiCount], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
     html += '<div class="' + cardCls + '" style="animation-delay:80ms"><div class="tabs-wrap"><div class="tabs" role="tablist"><span class="seg-thumb" aria-hidden="true"></span>' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '" class="' + (tab === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div></div>';
 
     const pane = (k, inner) => '<div class="tab-pane" data-pane="' + k + '"' + (tab === k ? '' : ' hidden') + '>' + inner + '</div>';
@@ -382,8 +384,8 @@
     // AI deep review pane
     let ah = '';
     if (!aiReview) {
-      ah = '<div class="ai-intro"><p>Run an AI-powered adversarial review of the cover letter and travel plan. Gemini Red examines credibility, logical consistency, financial plausibility, and unsupported claims — like a critical embassy officer.</p>' +
-        '<button class="btn btn-blue" id="btnAiReview">Run Gemini Red review</button></div>';
+      ah = '<div class="ai-intro"><p>Run an AI-powered deep review of the cover letter and travel plan. It examines credibility, logical consistency, financial plausibility, and unsupported claims — like a critical embassy officer.</p>' +
+        '<button class="btn btn-blue" id="btnAiReview">Run AI review</button></div>';
     } else if (aiReview.loading) {
       ah = '<div class="ai-intro"><p class="busy">Gemini is reviewing the documents… this may take 10-20 seconds.</p></div>';
     } else if (aiReview.error) {

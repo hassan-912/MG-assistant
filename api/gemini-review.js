@@ -87,7 +87,9 @@ module.exports = async function handler(req, res) {
     if (!r.ok) {
       const err = await r.text();
       console.error('Gemini API error:', r.status, err);
-      return res.status(502).json({ error: 'Gemini API returned ' + r.status });
+      let detail = '';
+      try { detail = JSON.parse(err).error?.message || ''; } catch (_) { detail = err.slice(0, 200); }
+      return res.status(502).json({ error: 'Gemini API error (' + r.status + '): ' + detail });
     }
 
     const data = await r.json();
