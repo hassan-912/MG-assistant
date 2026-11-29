@@ -180,7 +180,11 @@
     const done = state.files.filter((f) => f.status === 'done' && f.data);
     const coverFile = done.find((f) => f.data.docType === 'cover_letter');
     const planFile = done.find((f) => f.data.docType === 'itinerary');
-    if (!coverFile && !planFile) return toast('No cover letter or travel plan found in the uploaded documents.');
+    if (!coverFile && !planFile) {
+      // Try to find any text document as fallback
+      const anyText = done.find((f) => f.data.sourceText);
+      if (!anyText) return toast('No cover letter or travel plan found in the uploaded documents.');
+    }
     aiReview = { loading: true, findings: [], summary: '', status: '', error: '' };
     tab = 'ai';
     renderReport();
@@ -195,11 +199,11 @@
     try {
       const r = await fetch('api/gemini-review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ coverLetter: coverFile ? coverFile.data.sourceText : '', travelPlan: planFile ? planFile.data.sourceText : '', caseData }),
+        body: JSON.stringify({ coverLetter: (coverFile && coverFile.data.sourceText) || '', travelPlan: (planFile && planFile.data.sourceText) || '', caseData }),
       });
       const data = await r.json();
-      if (!r.ok) { aiReview = { loading: false, findings: [], summary: '', status: 'error', error: data.error || 'Request failed.' }; }
-      else { aiReview = { loading: false, findings: data.findings || [], summary: data.summary || '', status: data.status || 'complete', error: '' }; }
+      if (!r.ok) { aiReview = { loading: false, findings: [], summary: '', status: 'error', error: data.error || 'Request failed.', cover_letter: null, travel_plan: null }; }
+      else { aiReview = { loading: false, findings: data.findings || [], summary: data.summary || '', status: data.status || 'complete', error: '', cover_letter: data.cover_letter || null, travel_plan: data.travel_plan || null }; }
     } catch (e) {
       aiReview = { loading: false, findings: [], summary: '', status: 'error', error: e.message || 'Network error.' };
     }

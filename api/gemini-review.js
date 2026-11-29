@@ -75,6 +75,7 @@ module.exports = async function handler(req, res) {
   if (!apiKey) return res.status(503).json({ error: 'GEMINI_API_KEY not configured. Set it in Vercel project settings → Environment Variables.' });
 
   const { coverLetter, travelPlan, caseData } = req.body || {};
+  console.log('AI review request — cover letter:', (coverLetter || '').length, 'chars, travel plan:', (travelPlan || '').length, 'chars');
   if (!coverLetter && !travelPlan) return res.status(400).json({ error: 'No cover letter or travel plan text provided.' });
 
   const userContent = [];
