@@ -17,7 +17,7 @@
   let fxInfo = '';
   const docs = {}; // file id → { id, name, file, layout } — kept in memory for the field pictures
   let tab = 'findings';
-  let sevFilter = { critical: true, major: true, minor: true, info: true };
+  let sevFilter = { critical: true, major: true, minor: true };
   let lastReport = null;
   let lastCase = null;
   let aiReview = null; // { findings, summary, status, error, loading }
@@ -327,7 +327,7 @@
     const cardCls = 'card' + (firstPaint ? ' anim-in' : '');
     let html = '<div class="' + cardCls + '"><div class="verdict ' + rep.verdict.level + '">' + ring(rep.score, rep.verdict.level) +
       '<div><h3>' + esc(rep.verdict.label) + (busy ? ' <span class="sub">(still reading files…)</span>' : '') + '</h3><p>' + esc(rep.verdict.text) + '</p><div class="chips">' +
-      ['critical', 'major', 'minor', 'info'].map((s) => '<button class="chip ' + s + (sevFilter[s] ? '' : ' off') + '" data-sev="' + s + '">' + rep.counts[s] + ' ' + s + '</button>').join('') +
+      ['critical', 'major', 'minor'].map((s) => '<button class="chip ' + s + (sevFilter[s] ? '' : ' off') + '" data-sev="' + s + '">' + rep.counts[s] + ' ' + s + '</button>').join('') +
       '<span class="chip ok">' + rep.passes.length + ' passed</span></div></div></div>';
     const metric = (label, value, small) => '<div class="metric"><span>' + label + '</span><b>' + value + '</b>' + (small ? '<small>' + small + '</small>' : '') + '</div>';
     html += '<div class="metrics">';
@@ -344,7 +344,8 @@
     html += metric('Required documents', docsOk + ' / ' + docsReq.length, docsOk === docsReq.length ? 'complete' : docsReq.length - docsOk + ' missing');
     html += '</div></div>';
 
-    const tabs = [['findings', 'Findings'], ['ai', 'Gemini Red'], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
+    const aiLabel = aiReview && !aiReview.loading && !aiReview.error && aiReview.findings && aiReview.findings.length ? 'Gemini Red · ' + aiReview.findings.length : 'Gemini Red';
+    const tabs = [['findings', 'Findings'], ['ai', aiLabel], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
     html += '<div class="' + cardCls + '" style="animation-delay:80ms"><div class="tabs-wrap"><div class="tabs" role="tablist"><span class="seg-thumb" aria-hidden="true"></span>' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '" class="' + (tab === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div></div>';
 
     const pane = (k, inner) => '<div class="tab-pane" data-pane="' + k + '"' + (tab === k ? '' : ' hidden') + '>' + inner + '</div>';
@@ -357,7 +358,7 @@
     const GROUPS = [['critical', 'Must fix before submitting', 'These would most likely lead to a refusal or the file being rejected at the counter.'],
       ['major', 'Should fix', 'The officer will notice these — fix them or explain them in the cover letter.'],
       ['minor', 'Worth checking', 'Small points that make the file cleaner.'],
-      ['info', 'For your information', '']];
+      ];
     GROUPS.forEach(([sev, head, sub]) => {
       const list = shown.filter((f) => f.sev === sev);
       if (!list.length) return;
@@ -388,6 +389,7 @@
     } else if (aiReview.error) {
       ah = '<div class="ai-intro"><p class="err">' + esc(aiReview.error) + '</p><button class="btn btn-blue" id="btnAiReview">Retry</button></div>';
     } else {
+      ah += '<p class="ai-badge">AI-powered review</p>';
       if (aiReview.summary) ah += '<p class="ai-summary"><b>Assessment:</b> ' + esc(aiReview.summary) + '</p>';
       if (!aiReview.findings.length) ah += '<p class="perf">No significant issues found by the AI reviewer.</p>';
       else {
