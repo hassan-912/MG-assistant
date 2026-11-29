@@ -2,7 +2,7 @@
 // POST /api/gemini-review  { coverLetter, travelPlan, caseData }
 // The Gemini API key is set as a Vercel environment variable (GEMINI_API_KEY).
 
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent';
 
 const SYSTEM = `You are an adversarial visa file reviewer (Gemini Red). You review motivation letters
 and travel plans like a critical embassy officer looking for real weaknesses.
