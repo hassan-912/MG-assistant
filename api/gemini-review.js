@@ -3,6 +3,7 @@
 // The Gemini API key is set as a Vercel environment variable (GEMINI_API_KEY).
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const GEMINI_URL_V1 = 'https://generativelanguage.googleapis.com/v1/models/gemini-2.0-flash:generateContent';
 
 const SYSTEM = `You are an adversarial visa file reviewer (Gemini Red). You review motivation letters
 and travel plans like a critical embassy officer looking for real weaknesses.
@@ -78,11 +79,19 @@ module.exports = async function handler(req, res) {
   };
 
   try {
-    const r = await fetch(GEMINI_URL + '?key=' + apiKey, {
+    // Try header-based auth first (works with newer AQ. keys), fall back to query param
+    let r = await fetch(GEMINI_URL_V1, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
     });
+    if (r.status === 400 || r.status === 401 || r.status === 403) {
+      r = await fetch(GEMINI_URL + '?key=' + apiKey, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    }
 
     if (!r.ok) {
       const err = await r.text();
