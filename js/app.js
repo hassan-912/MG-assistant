@@ -193,10 +193,14 @@
       finances: { currency: fin.currency, statements: (fin.statements || []).map((s) => ({ bank: s.bank, closing: s.closing, from: s.from, to: s.to })) },
     };
     try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 55000);
       const r = await fetch('api/gemini-review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ coverLetter: coverFile ? coverFile.data.sourceText : '', travelPlan: planFile ? planFile.data.sourceText : '', caseData }),
+        signal: ctrl.signal,
       });
+      clearTimeout(timer);
       const data = await r.json();
       if (!r.ok) { aiReview = { loading: false, findings: [], summary: '', status: 'error', error: data.error || 'Request failed.' }; }
       else { aiReview = { loading: false, findings: data.findings || [], summary: data.summary || '', status: data.status || 'complete', error: '' }; }

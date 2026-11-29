@@ -72,7 +72,7 @@ module.exports = async function handler(req, res) {
     contents: [{ role: 'user', parts: [{ text: userContent.join('\n\n---\n\n') }] }],
     generationConfig: {
       responseMimeType: 'application/json',
-      maxOutputTokens: 4096,
+      maxOutputTokens: 2048,
       temperature: 0.2,
     },
   };
