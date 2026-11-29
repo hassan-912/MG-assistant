@@ -355,7 +355,9 @@
     html += metric('Required documents', docsOk + ' / ' + docsReq.length, docsOk === docsReq.length ? 'complete' : docsReq.length - docsOk + ' missing');
     html += '</div></div>';
 
-    const aiTotal = aiReview && !aiReview.loading && !aiReview.error ? ((aiReview.cover_letter?.findings?.length || 0) + (aiReview.travel_plan?.findings?.length || 0) || (aiReview.findings?.length || 0)) : 0;
+    const aiCL = aiReview && (aiReview.cover_letter || aiReview.coverLetter);
+    const aiTP = aiReview && (aiReview.travel_plan || aiReview.travelPlan);
+    const aiTotal = aiReview && !aiReview.loading && !aiReview.error ? ((aiCL?.findings?.length || 0) + (aiTP?.findings?.length || 0) || (aiReview.findings?.length || 0)) : 0;
     const aiCount = aiTotal ? ' · ' + aiTotal : '';
     const tabs = [['findings', 'Findings'], ['ai', 'Cover Letter & Travel Plan' + aiCount], ['matrix', 'Consistency'], ['docs', 'Checklist & order'], ['case', 'Extracted case']];
     html += '<div class="' + cardCls + '" style="animation-delay:80ms"><div class="tabs-wrap"><div class="tabs" role="tablist"><span class="seg-thumb" aria-hidden="true"></span>' + tabs.map(([k, l]) => '<button role="tab" aria-selected="' + (tab === k) + '" data-tab="' + k + '" class="' + (tab === k ? 'on' : '') + '">' + l + '</button>').join('') + '</div></div>';
