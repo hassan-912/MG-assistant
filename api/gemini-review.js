@@ -88,7 +88,7 @@ module.exports = async function handler(req, res) {
     contents: [{ role: 'user', parts: [{ text: userContent.join('\n\n---\n\n') }] }],
     generationConfig: {
       responseMimeType: 'application/json',
-      maxOutputTokens: 2048,
+      maxOutputTokens: 4096,
       temperature: 0.2,
     },
   };
@@ -114,14 +114,38 @@ module.exports = async function handler(req, res) {
     }
 
     const data = await r.json();
-    const text = ((data.candidates || [])[0]?.content?.parts || [])[0]?.text;
+    let text = ((data.candidates || [])[0]?.content?.parts || [])[0]?.text;
     if (!text) return res.status(502).json({ error: 'Gemini returned no content.' });
 
+    // Clean up common issues: markdown fences, trailing commas, truncated output
+    text = text.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+    // Fix trailing commas before } or ]
+    text = text.replace(/,\s*([}\]])/g, '$1');
+    // If JSON is truncated (cut off mid-string), try to close it
     let parsed;
     try {
       parsed = JSON.parse(text);
     } catch (e) {
-      return res.status(502).json({ error: 'Gemini returned invalid JSON.', raw: text.slice(0, 500) });
+      // Try to salvage truncated JSON by closing open structures
+      let fixed = text;
+      if (!fixed.endsWith('}')) {
+        // Find last complete finding and close the structure
+        const lastBrace = fixed.lastIndexOf('}');
+        if (lastBrace > 0) {
+          fixed = fixed.slice(0, lastBrace + 1);
+          // Count open braces/brackets and close them
+          const opens = (fixed.match(/[{[]/g) || []).length;
+          const closes = (fixed.match(/[}\]]/g) || []).length;
+          for (let i = 0; i < opens - closes; i++) {
+            fixed += fixed.lastIndexOf('[') > fixed.lastIndexOf('{') ? ']}' : '}';
+          }
+        }
+      }
+      try {
+        parsed = JSON.parse(fixed);
+      } catch (e2) {
+        return res.status(502).json({ error: 'Gemini returned invalid JSON.', raw: text.slice(0, 500) });
+      }
     }
 
     res.status(200).json(parsed);
