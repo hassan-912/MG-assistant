@@ -206,8 +206,9 @@
         body: JSON.stringify({ coverLetter: coverText || allText, travelPlan: planText, caseData }),
       });
       const data = await r.json();
+      console.log('AI review response:', JSON.stringify(data).slice(0, 2000));
       if (!r.ok) { aiReview = { loading: false, findings: [], summary: '', status: 'error', error: data.error || 'Request failed.', cover_letter: null, travel_plan: null }; }
-      else { aiReview = { loading: false, findings: data.findings || [], summary: data.summary || '', status: data.status || 'complete', error: '', cover_letter: data.cover_letter || null, travel_plan: data.travel_plan || null }; }
+      else { aiReview = { loading: false, findings: data.findings || [], summary: data.summary || '', status: data.status || 'complete', error: '', cover_letter: data.cover_letter || data.coverLetter || null, travel_plan: data.travel_plan || data.travelPlan || null, _raw: JSON.stringify(data).slice(0, 1000) }; }
     } catch (e) {
       aiReview = { loading: false, findings: [], summary: '', status: 'error', error: e.message || 'Network error.' };
     }
@@ -419,20 +420,23 @@
         }
         return s + '</div>';
       };
-      ah += renderSection('Cover Letter', aiReview.cover_letter);
-      ah += renderSection('Travel Plan', aiReview.travel_plan);
-      // fallback for old format
-      if (!aiReview.cover_letter && !aiReview.travel_plan && aiReview.findings) {
+      const cl = aiReview.cover_letter || aiReview.coverLetter;
+      const tp = aiReview.travel_plan || aiReview.travelPlan;
+      ah += renderSection('Cover Letter', cl);
+      ah += renderSection('Travel Plan', tp);
+      if (!cl && !tp && aiReview.findings && aiReview.findings.length) {
         aiReview.findings.forEach((f) => {
           const sev = f.severity || 'minor';
           ah += '<article class="finding2 ' + sev + ' anim-in"><div class="f-head"><h4>' + esc(f.title) + '</h4></div>';
           if (f.detail) ah += '<p class="f-what">' + esc(f.detail) + '</p>';
+          if (f.reason) ah += '<p class="f-why"><b>Why:</b> ' + esc(f.reason) + '</p>';
           if (f.action) ah += '<p class="f-fix"><b>What to do:</b> ' + esc(f.action) + '</p>';
           ah += '</article>';
         });
       }
       ah += '<button class="btn btn-gray" id="btnAiReview" style="margin-top:12px">Run again</button>';
       if (aiReview.status === 'incomplete') ah += '<p class="sub">Review may be incomplete — some documents could not be fully analysed.</p>';
+      if (aiReview._raw) ah += '<details style="margin-top:12px"><summary style="cursor:pointer;opacity:.6;font-size:13px">Debug: raw response</summary><pre style="font-size:11px;white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto;padding:8px;background:rgba(255,255,255,.05);border-radius:6px;margin-top:4px">' + esc(aiReview._raw) + '</pre></details>';
     }
     html += pane('ai', ah);
     // checklist & order
